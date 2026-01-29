@@ -9,7 +9,19 @@ dependencies = [
     "deep-translator>=1.11.4",
     "demucs>=4.0.1",
     "edge-srt-to-speech>=0.0.24",
+    "edge-tts>=6.1.17",
     "gradio>=5.39.0",
+    "gtts>=2.5.4",
+    "openai-whisper>=20250625",
     "pydub>=0.25.1",
     "python-dotenv>=1.1.1",
+    "soundfile>=0.13.1",
+    "torch>=2.7.1",
+    "torchaudio>=2.7.1",
+    "tqdm>=4.67.0",
+]
+
+[tool.uv.workspace]
+members = [
+    "video-tool",
 ]

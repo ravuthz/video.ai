@@ -5,15 +5,17 @@ from os.path import dirname
 from dotenv import load_dotenv
 import argparse
 
-from tools import create_logger, VideoTool, pp, dd
+from libs.tools import create_logger, VideoTool, pp, dd
 
 load_dotenv()
 
 logger = create_logger(__name__)
 
+
 def debug(data):
     logger.debug(data)
     print(data)
+
 
 async def main(args):
     FILE_NAME = args.video_name or os.getenv("VIDEO_NAME")
@@ -41,13 +43,13 @@ async def main(args):
     video_subtitle_path = output_dir / f"{FILE_NAME}_km.mp4"
 
     os.makedirs(dirname(output_video_path), exist_ok=True)
-    
-    
+
     try:
         # voices = service.list_available_voices()
         # print("Available voices:", pp(voices))
         input_video_path = str(input_video_path)
-        km_sub_title_path = str(km_sub_title_path)
+        # km_sub_title_path = str(km_sub_title_path)
+        km_sub_title_path = str(Path("./input/01.srt"))
         audio_output_path = str(audio_output_path)
         ex_audio_output_path = str(ex_audio_output_path)
         output_video_path = str(output_video_path)
@@ -57,18 +59,19 @@ async def main(args):
         #     debug(f"Subtitle does not exist: {km_sub_title_path}")
         #     text = await service.translate_sub_title(str(en_sub_title_path), km_sub_title_path)
         #     debug(text)
-        
-        dd([
-            input_video_path,
-            ex_audio_output_path
-        ])
-        
-        await service.extract_audio(input_video_path, ex_audio_output_path)
+
+        # dd([
+        #     input_video_path,
+        #     ex_audio_output_path
+        # ])
+
+        # await service.extract_audio(input_video_path, ex_audio_output_path)
 
         if not os.path.exists(audio_output_path):
             debug(f"Audio file does not exist: {audio_output_path}")
-            audio = await service.subtitle_to_voice(km_sub_title_path, audio_output_path)
-            debug(audio)
+            audio = await service.subtitle_to_voice(
+                km_sub_title_path, audio_output_path
+            )
 
         # if not os.path.exists(output_video_path):
         #     debug(f"Video file does not exist: {audio_output_path}")
@@ -83,7 +86,9 @@ async def main(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="🎥 Video.AI - Process video input with AI options")
+    parser = argparse.ArgumentParser(
+        description="🎥 Video.AI - Process video input with AI options"
+    )
     parser.add_argument("--video_name", help="Vide file name")
     parser.add_argument("--input_dir", help="Input path", default=None)
     parser.add_argument("--output_dir", help="Output path", default=None)

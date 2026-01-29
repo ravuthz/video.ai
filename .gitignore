@@ -296,8 +296,8 @@ pip-selfcheck.json
 
 logs
 .log
-input
-output
+input*
+output*
 .*.md
 
 tmp

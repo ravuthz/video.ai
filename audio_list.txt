@@ -1,0 +1,5 @@
+file '/Users/ravuthz/Projects/@data/daddy-1/step-fat-1.wav'
+file '/Users/ravuthz/Projects/@data/daddy-1/step-fat-2.wav'
+file '/Users/ravuthz/Projects/@data/daddy-1/step-fat-3.wav'
+file '/Users/ravuthz/Projects/@data/daddy-1/step-fat-4.wav'
+file '/Users/ravuthz/Projects/@data/daddy-1/step-fat-5.wav'

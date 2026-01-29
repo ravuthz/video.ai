@@ -48,8 +48,8 @@ def file_log(text):
 
 
 def create_logger(name, file="logs/app.log"):
-    if not os.path.exists('logs'):
-        os.mkdir('logs')
+    if not os.path.exists("logs"):
+        os.mkdir("logs")
 
     logging.basicConfig(
         level=logging.DEBUG,  # INFO or DEBUG, WARNING, etc.
@@ -101,14 +101,16 @@ class VideoTool:
 
     async def extract_audio(video_path: str, audio_output: str):
         process = await asyncio.create_subprocess_exec(
-            'ffmpeg',
-            '-y',                   # overwrite output if exists
-            '-i', video_path,       # input video file
-            '-vn',                  # remove video
-            '-acodec', 'copy',      # copy audio codec
+            "ffmpeg",
+            "-y",  # overwrite output if exists
+            "-i",
+            video_path,  # input video file
+            "-vn",  # remove video
+            "-acodec",
+            "copy",  # copy audio codec
             audio_output,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
+            stderr=asyncio.subprocess.PIPE,
         )
         stdout, stderr = await process.communicate()
 
@@ -116,14 +118,13 @@ class VideoTool:
             raise RuntimeError(f"ffmpeg failed:\n{stderr.decode()}")
         else:
             print(f"Audio saved to: {audio_output}")
-            
-            
+
     def temp_path(self, path, name=None):
-            tmp_path = Path(self.temp_dir) / Path(path).stem
-            if name:
-                tmp_path = tmp_path / name
-            Path(tmp_path).mkdir(parents=True, exist_ok=True)
-            return tmp_path
+        tmp_path = Path(self.temp_dir) / Path(path).stem
+        if name:
+            tmp_path = tmp_path / name
+        Path(tmp_path).mkdir(parents=True, exist_ok=True)
+        return tmp_path
 
     def parse_srt(self, srt_path: str) -> List[Dict]:
         """Parse SRT subtitle file"""
@@ -145,7 +146,7 @@ class VideoTool:
                 start_end = timestamp.split(" --> ")
                 start_time = self.srt_time_to_seconds(start_end[0])
                 end_time = self.srt_time_to_seconds(start_end[1])
-                clean_text = re.sub(r'\s+', ' ', text).strip()
+                clean_text = re.sub(r"\s+", " ", text).strip()
                 subtitles.append(
                     {
                         "index": int(index),
@@ -179,10 +180,12 @@ class VideoTool:
         Extract language code from filename like:
         'video_en.srt' → 'en', 'video_km.srt' → 'km'
         """
-        match = re.search(r'[_\.]([a-z]{2,}(?:-[A-Z]{2})?)\.srt$', file_name)
+        match = re.search(r"[_\.]([a-z]{2,}(?:-[A-Z]{2})?)\.srt$", file_name)
         return match.group(1) if match else None
 
-    async def merge_with_timing(self, audio_files: List[Dict], output_path: str, input_path: str = None):
+    async def merge_with_timing(
+            self, audio_files: List[Dict], output_path: str, input_path: str = None
+    ):
         final_audio = AudioSegment.silent(duration=0)
 
         bitrate = "44100"
@@ -217,7 +220,9 @@ class VideoTool:
             live_log(f"Merge audio segment {len(final_audio)}")
 
         if len(final_audio) < total_video_duration_ms:
-            final_audio += AudioSegment.silent(duration=total_video_duration_ms - len(final_audio))
+            final_audio += AudioSegment.silent(
+                duration=total_video_duration_ms - len(final_audio)
+            )
 
         file_log(f"Merged audio segment {len(final_audio)}")
 
@@ -227,13 +232,14 @@ class VideoTool:
         source_lang = self.extract_lang_code(input_path)
         target_lang = self.extract_lang_code(output_path)
 
-        with open(input_path, 'r', encoding='utf-8') as f:
+        with open(input_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
 
         # Count how many lines need translation (non-empty, non-time/index)
         translatable_lines = [
-            line for line in lines
-            if line.strip() and not line.strip().isdigit() and '-->' not in line
+            line
+            for line in lines
+            if line.strip() and not line.strip().isdigit() and "-->" not in line
         ]
         total = len(translatable_lines)
         progress = 0
@@ -243,16 +249,18 @@ class VideoTool:
 
         for line in lines:
             stripped = line.strip()
-            if stripped == '' or stripped.isdigit() or '-->' in line:
+            if stripped == "" or stripped.isdigit() or "-->" in line:
                 translated_lines.append(line)
             else:
                 translated_text = translator.translate(stripped)
-                translated_lines.append(translated_text + '\n')
+                translated_lines.append(translated_text + "\n")
                 progress += 1
 
-                live_log(f"Translated {progress} / {total} lines ({progress * 100 // total}%)")
+                live_log(
+                    f"Translated {progress} / {total} lines ({progress * 100 // total}%)"
+                )
 
-        with open(output_path, 'w', encoding='utf-8') as f:
+        with open(output_path, "w", encoding="utf-8") as f:
             f.writelines(translated_lines)
         return translated_lines
 
@@ -293,8 +301,9 @@ class VideoTool:
     async def generate_speech(self, text: str, voice: str, output_path: str):
         """Generate speech using edge-tts"""
         # clean text ។
-        text = text.strip().replace("។", "  ")
-        text = unicodedata.normalize("NFC", text)
+        # text = text.strip().replace("។", "  ")
+        # text = unicodedata.normalize("NFC", text)
+        text = " ".join(text.strip().split("\n"))
         communicate = edge_tts.Communicate(text, voice)
         await communicate.save(output_path)
 
@@ -305,6 +314,7 @@ class VideoTool:
         voice = self.supported_voices.get(target_lang, "en-US-AriaNeural")
         audio_files = []
 
+        # queue = asyncio.Queue()
         for i, subtitle in enumerate(subtitles):
             # Generate speech
             audio_path = os.path.join(self.temp_dir, f"audio_{i:04d}.wav")
@@ -391,17 +401,54 @@ class VideoTool:
         """Combine original video with translated audio"""
         cmd = [
             "ffmpeg",
-            "-i", video_path,
-            "-i", audio_path,
-            "-c:v", "copy",
-            "-c:a", "aac",
-            "-map", "0:v:0",
-            "-map", "1:a:0",
-            "-shortest", output_path,
+            "-i",
+            video_path,
+            "-i",
+            audio_path,
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-shortest",
+            output_path,
             "-y",
         ]
 
         subprocess.run(cmd, check=True, capture_output=True)
+
+    def combine_video_audios(self, video: str, audios: list[str], output: str):
+        """Combine original video with one or more audio tracks"""
+
+        if not audios:
+            raise ValueError("audios must not be empty")
+
+        # Build ffmpeg command
+        cmd = ["ffmpeg", "-i", video]
+
+        # Add each audio input
+        for audio in audios:
+            cmd.extend(["-i", audio])
+
+        # fmt: off
+        cmd.extend([
+            "-c:v", "copy",  # Copy video stream,
+            "-c:a", "aac",  # Encode audio as AAC
+            "-map", "0:v:0"  # Map video stream
+        ])
+        # fmt: on
+
+        # Map each audio stream
+        for i in range(len(audio_paths)):
+            cmd.extend(["-map", f"{i + 1}:a:0"])
+
+        # Shortest to avoid audio longer than video
+        cmd.extend(["-shortest", output, "-y"])
+
+        subprocess.run(cmd, check=True)
 
     def add_subtitles_to_video(
             self, video_path: str, subtitle_path: str, output_path: str
@@ -423,10 +470,14 @@ class VideoTool:
         # Burn subtitle to video
         cmd = [
             "ffmpeg",
-            "-loglevel", "debug",
-            "-i", video_path,
-            "-vf", f"subtitles={subtitle_path}",
-            "-c:a", "copy",
+            "-loglevel",
+            "debug",
+            "-i",
+            video_path,
+            "-vf",
+            f"subtitles={subtitle_path}",
+            "-c:a",
+            "copy",
             output_path,
             "-y",
         ]
