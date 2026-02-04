@@ -9,10 +9,15 @@ from pathlib import Path
 from typing import Optional, List, Tuple
 
 import pysrt
+from deep_translator import GoogleTranslator
 
 from libs.core import (
+    check_pysrt,
+    check_torch,
+    check_wishper,
     dd,
     get_optimal_device,
+    separate_audio,
     split_sound,
     process_srt,
     combine_video_audios,
@@ -26,34 +31,6 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
-
-
-def check_torch():
-    try:
-        import torch
-
-        print(f"PyTorch: Installed {torch.__version__}")
-        print(f"MPS available: {torch.backends.mps.is_available()}")
-    except:
-        print("PyTorch: Not installed")
-
-
-def check_pysrt():
-    import pysrt
-
-    try:
-        print(f"PySrt: Installed")
-    except Exception as e:
-        print("PySrt: Not installed ")
-
-
-def check_wishper():
-    try:
-        import whisper
-
-        print(f"Whisper: Installed {whisper.__version__}")
-    except:
-        print("Whisper: Not installed")
 
 
 def check_dependencies() -> None:
@@ -84,18 +61,15 @@ def get_subtitle_streams(video_path: str) -> List[Tuple[int, Optional[str]]]:
         List of tuples (stream_index, language)
     """
     try:
+        # fmt: off
         probe_cmd = [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "s",
+            "ffprobe", "-v", "error",
+            "-select_streams", "s",
             "-show_entries",
             "stream=index:stream_tags=language",
-            "-of",
-            "json",
-            video_path,
+            "-of", "json", video_path,
         ]
+        # fmt: on
 
         result = subprocess.run(probe_cmd, capture_output=True, text=True, check=True)
         probe_data = json.loads(result.stdout)
@@ -297,6 +271,8 @@ def transcribe_audio_whisper(
         output_dir = os.path.dirname(output_srt) or "."
         output_filename = os.path.splitext(os.path.basename(output_srt))[0]
 
+        dd(output_filename)
+
         writer = get_writer("srt", output_dir)
         writer(result, output_filename)
 
@@ -327,10 +303,102 @@ def transcribe_audio_whisper(
         return False
 
 
+def translate_srt(
+    input_srt: str,
+    output_srt: str,
+    target_lang: str = "km",
+    source_lang: str = "auto",
+) -> bool:
+    """
+    Translate SRT subtitle file from source language to target language.
+
+    Args:
+        input_srt: Path to input SRT file
+        output_srt: Path to output translated SRT file
+        source_lang: Source language code (e.g., 'en', 'auto' for auto-detect)
+        target_lang: Target language code (e.g., 'km' for Khmer)
+
+    Returns:
+        True if translation succeeded, False otherwise
+    """
+    try:
+        logger.info(f"Translating subtitles from {source_lang} to {target_lang}...")
+
+        # Load input SRT
+        srt_data = pysrt.open(input_srt)
+
+        if not srt_data or len(srt_data) == 0:
+            logger.error("Input SRT file is empty")
+            return False
+
+        logger.info(f"Processing {len(srt_data)} subtitle entries...")
+
+        # Initialize translator
+        translator = GoogleTranslator(source=source_lang, target=target_lang)
+
+        # Translate each subtitle entry
+        translated_subs = []
+        for i, sub in enumerate(srt_data):
+            try:
+                # Translate the text
+                translated_text = translator.translate(sub.text)
+
+                # Create new subtitle entry with translated text
+                translated_sub = pysrt.SubRipItem(
+                    index=sub.index,
+                    start=sub.start,
+                    end=sub.end,
+                    text=translated_text,
+                )
+                translated_subs.append(translated_sub)
+
+                # Log progress
+                if (i + 1) % 10 == 0:
+                    logger.info(f"Translated {i + 1}/{len(srt_data)} entries...")
+
+            except Exception as e:
+                logger.warning(f"Failed to translate subtitle {i + 1}: {e}")
+                # Keep original text if translation fails
+                translated_subs.append(sub)
+
+        # Create SubRipFile from the list of SubRipItem objects
+        translated_srt_file = pysrt.SubRipFile(translated_subs)
+
+        # Save translated subtitles
+        translated_srt_file.save(output_srt, encoding="utf-8")
+
+        # Verify output
+        if os.path.exists(output_srt) and os.path.getsize(output_srt) > 0:
+            try:
+                translated_data = pysrt.open(output_srt)
+                logger.info(
+                    f"✓ Translation complete: {len(translated_data)} subtitle entries"
+                )
+                logger.info(f"   Saved to: {output_srt}")
+                return True
+            except Exception as e:
+                logger.error(f"Failed to parse translated SRT: {e}")
+                return False
+        else:
+            logger.error("Translation produced empty file")
+            return False
+
+    except ImportError:
+        logger.error("=" * 70)
+        logger.error("deep-translator not installed!")
+        logger.error("Install with: pip install deep-translator")
+        logger.error("=" * 70)
+        return False
+    except Exception as e:
+        logger.error(f"Translation failed: {e}", exc_info=True)
+        return False
+
+
 def ensure_subtitle_exists(
     video_path: str,
     subtitle_path: str,
     language: Optional[str] = None,
+    source_language: str = "auto",
     whisper_model: str = "base",
     force_transcribe: bool = False,
 ) -> str:
@@ -340,7 +408,8 @@ def ensure_subtitle_exists(
     Args:
         video_path: Path to video file
         subtitle_path: Expected subtitle file path
-        language: Language code for transcription (e.g., 'km', 'en')
+        language: Language code for transcription and translation (e.g., 'km', 'en')
+        source_language: Source language code for translation (e.g., 'en', 'auto' for auto-detect)
         whisper_model: Whisper model size if transcription is needed
         force_transcribe: Force transcription even if embedded subtitles exist
 
@@ -382,18 +451,65 @@ def ensure_subtitle_exists(
 
     # Extract audio for transcription
     temp_audio = subtitle_path.replace(".srt", "_temp_transcribe.wav")
+    temp_transcribed = subtitle_path.replace(".srt", "_temp_transcribed.srt")
 
     try:
         if not extract_audio_for_transcription(video_path, temp_audio):
             raise Exception("Failed to extract audio for transcription")
 
-        # Transcribe
-        if transcribe_audio_whisper(temp_audio, subtitle_path, language, whisper_model):
-            return subtitle_path
-        else:
+        # Transcribe to temporary file
+        if not transcribe_audio_whisper(
+            temp_audio, temp_transcribed, language, whisper_model
+        ):
             raise Exception("Transcription failed")
 
-        # Todo: Translate transcribed text to language
+        # Translate transcribed subtitles to target language
+        if language:
+            log_title("Strategy 3: Translating subtitles to target language")
+            if translate_srt(
+                temp_transcribed, subtitle_path, source_language, language
+            ):
+                # Clean up temporary transcribed file
+                if os.path.exists(temp_transcribed):
+                    try:
+                        os.remove(temp_transcribed)
+                        logger.info(
+                            f"Cleaned up temp transcribed file: {temp_transcribed}"
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            f"Could not remove temp file {temp_transcribed}: {e}"
+                        )
+                return subtitle_path
+            else:
+                logger.warning(
+                    "Translation failed, using original transcribed subtitles"
+                )
+                # Copy transcribed file to final location
+                shutil.copy2(temp_transcribed, subtitle_path)
+                # if os.path.exists(temp_transcribed):
+                #     try:
+                #         os.remove(temp_transcribed)
+                #         logger.info(
+                #             f"Cleaned up temp transcribed file: {temp_transcribed}"
+                #         )
+                #     except Exception as e:
+                #         logger.warning(
+                #             f"Could not remove temp file {temp_transcribed}: {e}"
+                #         )
+                return subtitle_path
+        else:
+            # No target language specified, use transcribed subtitles directly
+            shutil.copy2(temp_transcribed, subtitle_path)
+            if os.path.exists(temp_transcribed):
+                try:
+                    os.remove(temp_transcribed)
+                    logger.info(f"Cleaned up temp transcribed file: {temp_transcribed}")
+                except Exception as e:
+                    logger.warning(
+                        f"Could not remove temp file {temp_transcribed}: {e}"
+                    )
+            return subtitle_path
 
     except Exception as e:
         logger.error(f"Transcription process failed: {e}")
@@ -419,11 +535,9 @@ def ensure_subtitle_exists(
 
 
 def log_title(text: str):
-    print("")
     logger.info("=" * 70)
     logger.info(text)
     logger.info("=" * 70)
-    print("")
 
 
 async def main():
@@ -434,8 +548,10 @@ async def main():
     input_subtitle = "input/video.srt"
 
     output_audio = "output/video.mp3"
-    output_video = "output/video.mp4"
-    background_sound = "output/htdemucs/video/no_vocals.mp3"
+    output_video = "output/video_km.mp4"
+
+    # foreground_sound = "output/htdemucs/video/vocals.mp3"
+    # background_sound = "output/htdemucs/video/no_vocals.mp3"
 
     # Voice settings
     voice_name = "km-KH-PisethNeural"  # Khmer voice
@@ -445,20 +561,22 @@ async def main():
 
     # Subtitle settings
     subtitle_language = "km"  # Khmer language code
+    source_language = (
+        "auto"  # Source language for translation (e.g., 'en', 'auto' for auto-detect)
+    )
     whisper_model = "base"  # Options: tiny, base, small, medium, large
     force_transcribe = True  # Set True to force new transcription
 
     # ==================== Start Pipeline ====================
-    log_title("VIDEO PROCESSING PIPELINE")
+    # log_title("VIDEO PROCESSING PIPELINE")
 
-    logger.info(f"Input:  {input_video}")
-    logger.info(f"Output: {output_video}")
-    logger.info("=" * 70)
+    # logger.info(f"Input:  {input_video}")
+    # logger.info(f"Output: {output_video}")
 
     # Check dependencies
-    print("")
-    check_dependencies()
-    print("")
+    # print("")
+    # check_dependencies()
+    # print("")
 
     # Create output directories
     for directory in ["input", "output", "output/htdemucs"]:
@@ -470,58 +588,55 @@ async def main():
         logger.error(f"Please place your video at: {os.path.abspath(input_video)}")
         sys.exit(1)
 
-    # ==================== Step 1: Process Subtitles ====================
-    log_title("\n[Step 1/4] Processing Subtitles")
+    # ==================== Step 1: Extract Audio ====================
+    log_title("[Step 1/4] Extracting Audio")
 
-    try:
-        kh_subtitle = ensure_subtitle_exists(
-            video_path=input_video,
-            subtitle_path=input_subtitle,
-            language=subtitle_language,
-            whisper_model=whisper_model,
-            force_transcribe=force_transcribe,
-        )
-    except FileNotFoundError as e:
-        logger.error(str(e))
-        sys.exit(1)
+    # dd(os.path.splitext(os.path.basename(input_video))[0])
+    # dd(Path(input_video).stem)
+    video_name = Path(input_video).stem
 
-    # ==================== Step 2: Extract Background Audio ====================
-    log_title("\n[Step 2/4] Extracting Background Audio")
+    audio_path = Path("output") / video_name
 
-    if not Path(background_sound).exists():
-        logger.info("Separating vocals from background music...")
-        logger.info("(This may take several minutes depending on video length)")
-        # background_output = str(Path(background_sound).parent.parent)
-
+    if not audio_path.exists():
         try:
-            await split_sound(input_video, "output")
-
-            if Path(background_sound).exists():
-                logger.info(f"✓ Background audio saved to {background_sound}")
-            else:
-                logger.error(
-                    f"Background audio not created at expected path: {background_sound}"
-                )
-                logger.error("Please check demucs output directory")
-                sys.exit(1)
+            await separate_audio(input_video, audio_path)
         except Exception as e:
-            logger.error(f"Failed to extract background audio: {e}", exc_info=True)
+            logger.error(f"Failed to extract audio: {e}", exc_info=True)
             sys.exit(1)
     else:
-        logger.info(f"✓ Background audio already exists")
+        logger.info(f"✓ Audio already exists")
+
+    # ==================== Step 2: Process Subtitles ====================
+    log_title("[Step 2/4] Processing Subtitles")
+
+    transcribe = input_video.replace(".mp4", "_transcribe.srt")
+    translate = input_video.replace(".mp4", "_translate.srt")
+
+    if not Path(input_subtitle).exists():
+        try:
+            if not Path(transcribe).exists():
+                transcribe_audio_whisper(audio_path, transcribe)
+
+            if not Path(translate).exists():
+                translate_srt(transcribe, translate, subtitle_language)
+
+            shutil.copy(translate, input_subtitle)
+        except FileNotFoundError as e:
+            logger.error(f"Failed to process subtitle: {e}", exc_info=True)
+            sys.exit(1)
 
     # ==================== Step 3: Generate TTS Audio ====================
-    log_title("\n[Step 3/4] Generating Text-to-Speech Audio")
+    log_title("[Step 3/4] Generating Text-to-Speech Audio")
 
     if not Path(output_audio).exists():
         logger.info("Converting subtitles to speech...")
         logger.info(f"Voice: {voice_name}")
 
         try:
-            srt_data = pysrt.open(kh_subtitle)
+            srt_data = pysrt.open(input_subtitle)
 
             if not srt_data:
-                logger.error(f"Subtitle file is empty: {kh_subtitle}")
+                logger.error(f"Subtitle file is empty: {input_subtitle}")
                 sys.exit(1)
 
             logger.info(f"Processing {len(srt_data)} subtitle entries...")
@@ -554,6 +669,9 @@ async def main():
 
     # Verify all required files exist
     missing_files = []
+
+    background_sound = Path("output") / video_name / "non_vocals.wav"
+
     for file_path, name in [
         (output_audio, "TTS audio"),
         (background_sound, "Background audio"),
@@ -577,12 +695,12 @@ async def main():
             input_video, [output_audio, background_sound], output_video
         )
 
-        if Path(output_video).exists():
-            file_size = Path(output_video).stat().st_size / (1024 * 1024)  # MB
-            logger.info(f"✓ Final video saved to {output_video} ({file_size:.2f} MB)")
-        else:
+        if not Path(output_video).exists():
             logger.error("Video combination failed - output file not created")
             sys.exit(1)
+
+        file_size = Path(output_video).stat().st_size / (1024 * 1024)  # MB
+        logger.info(f"✓ Final video saved to {output_video} ({file_size:.2f} MB)")
 
     except Exception as e:
         logger.error(f"Failed to combine video and audio: {e}", exc_info=True)

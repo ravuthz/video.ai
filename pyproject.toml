@@ -12,12 +12,16 @@ dependencies = [
     "edge-tts>=6.1.17",
     "gradio>=5.39.0",
     "gtts>=2.5.4",
+    "modelscope>=1.34.0",
+    "ollama>=0.6.1",
     "openai-whisper>=20250625",
     "pydub>=0.25.1",
     "python-dotenv>=1.1.1",
+    "qwen-asr>=0.0.6",
     "soundfile>=0.13.1",
     "torch>=2.7.1",
     "torchaudio>=2.7.1",
+    "torchcodec>=0.10.0",
     "tqdm>=4.67.0",
 ]
 

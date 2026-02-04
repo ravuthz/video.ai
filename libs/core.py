@@ -4,6 +4,7 @@ import mimetypes
 import asyncio
 import logging
 import os
+from pathlib import Path
 import random
 import shutil
 import subprocess
@@ -46,12 +47,46 @@ def pp(data):
             print(None)
 
 
+# ---------------- Checking ---------------- #
+
+
+def check_torch():
+    try:
+        import torch
+
+        print(f"PyTorch: Installed {torch.__version__}")
+        print(f"MPS available: {torch.backends.mps.is_available()}")
+    except:
+        print("PyTorch: Not installed")
+
+
+def check_pysrt():
+    import pysrt
+
+    try:
+        print(f"PySrt: Installed")
+    except Exception as e:
+        print("PySrt: Not installed ")
+
+
+def check_wishper():
+    try:
+        import whisper
+
+        print(f"Whisper: Installed {whisper.__version__}")
+    except:
+        print("Whisper: Not installed")
+
+
+# ---------------- Checking ---------------- #
+
+
 async def extract_audio(video_path: str, audio_output: str, audio_ext=".mp3"):
     # fmt: off
     if audio_ext == ".mp3":
         codec = ["-vn", "-acodec", "libmp3lame", "-q:a", "2"]  # good quality mp3
     elif audio_ext == ".wav":
-        codec = ["-vn", "-acodec", "pcm_s16le", "-ar", "44100"]  # standard wav 16-bit
+        codec = ["-vn", "-acodec", "pcm_s16le", "-ar", "44100", "-ac", "2"]  # standard wav 16-bit
     else:
         codec = ["-vn", "-acodec", "copy"]  # fallback: copy original audio
 
@@ -409,6 +444,46 @@ async def process_srt(
     logger.debug("Completed: %s", out_file)
 
 
+async def separate_audio(input_media: str, output_path: Path):
+    vocals_path = output_path / "vocals.wav"
+    non_vocals_path = output_path / "non_vocals.wav"
+    mime_type, _ = mimetypes.guess_type(input_media)
+
+    output_path.mkdir(parents=True, exist_ok=True)
+    audio_file = str(output_path / Path(input_media).stem) + "_extract.wav"
+
+    # Extract best audio for demucs extract audio
+    if mime_type and mime_type.startswith("video"):
+        await extract_audio(input_media, audio_file, ".wav")
+    else:
+        audio_file = input_media
+
+    # fmt: off
+    cmd = [
+        "demucs", f"--two-stems=vocals",
+        "--name", "mdx",
+        "--segment", "10",
+        "--overlap", "0.1",
+        "-o", str(output_path),
+        audio_file,
+    ]
+    # fmt: on
+
+    # Run the command and print output
+    subprocess.run(cmd, check=True)
+
+    separated_path = next(output_path.glob("**/vocals.wav"))
+
+    os.rename(separated_path, vocals_path)
+    os.rename(separated_path.with_name("no_vocals.wav"), non_vocals_path)
+
+    print(
+        f"Separation complete. Output files are in: {output_path}{os.path.basename(input_media)}"
+    )
+
+    return vocals_path, non_vocals_path
+
+
 async def split_sound(input_media: str, output_path: str, audio_ext: str = ".mp3"):
     # Command to run Demucs from the command line
 
@@ -425,10 +500,9 @@ async def split_sound(input_media: str, output_path: str, audio_ext: str = ".mp3
 
     # fmt: off
     cmd = [
-        "demucs",
-        f"--two-stems=vocals",
-        "--mp3",
-        "-o", output_path,
+        "demucs", f"--two-stems=vocals",
+        "--mp3", "-o", output_path, 
+        # '-n', 'htdemucs',
         audio_file,
     ]
     # fmt: on
