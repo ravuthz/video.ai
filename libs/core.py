@@ -245,6 +245,9 @@ def parse_enhanced_srt(text: str, base_args: Dict) -> Tuple[Dict, str]:
 
 # ---------------- Audio Generation ---------------- #
 
+# Serialize Edge TTS websocket usage across tasks.
+EDGE_TTS_SEM = asyncio.Semaphore(1)
+
 
 def _gtts_save(text: str, fname: str, lang="km"):
     tts = gTTS(text=text, lang=lang, slow=False)
@@ -267,8 +270,6 @@ async def generate_audio_segment(queue: asyncio.Queue) -> None:
         arg["enhanced_srt"],
     )
 
-    EDGE_TTS_SEM = asyncio.Semaphore(1)
-
     # Apply custom SRT params
     if enhanced:
         arg, text = parse_enhanced_srt(text, arg)
@@ -277,16 +278,22 @@ async def generate_audio_segment(queue: asyncio.Queue) -> None:
     while True:
         try:
             logger.debug("Generating TTS: %s", fname)
-            tts = edge_tts.Communicate(
-                text, rate=arg["rate"], volume=arg["volume"], voice=arg["voice"]
-            )
+            try:
+                tts = edge_tts.Communicate(
+                    text, rate=arg["rate"], volume=arg["volume"], voice=arg["voice"]
+                )
 
-            # 🔒 CRITICAL: only one Edge WS at a time
-            async with EDGE_TTS_SEM:
-                await asyncio.sleep(random.uniform(1.2, 2.0))  # human-like delay
-                await tts.save(fname)
-
-            await gtts_save_async(text, fname, lang="km")
+                # 🔒 CRITICAL: only one Edge WS at a time
+                async with EDGE_TTS_SEM:
+                    await asyncio.sleep(random.uniform(1.2, 2.0))  # human-like delay
+                    await tts.save(fname)
+            except Exception as e:
+                # Edge TTS can 403 or handshake-fail; fall back to gTTS in that case.
+                if "403" in str(e) or "handshake" in str(e).lower():
+                    logger.warning("Edge TTS blocked; falling back to gTTS: %s", fname)
+                    await gtts_save_async(text, fname, lang="km")
+                else:
+                    raise
 
             logger.debug("TTS saved: %s", fname)
         except edge_tts.exceptions.NoAudioReceived:
@@ -522,11 +529,11 @@ def combine_video_audios(video: str, audios: list[str], output: str):
         raise ValueError("audios must not be empty")
 
     # Build ffmpeg command
-    cmd = ["-i", video]
+    cmd = ["-i", str(video)]
 
     # Add each audio input
     for audio in audios:
-        cmd.extend(["-i", audio])
+        cmd.extend(["-i", str(audio)])
 
     # fmt: off
     cmd.extend([
@@ -541,7 +548,7 @@ def combine_video_audios(video: str, audios: list[str], output: str):
         cmd.extend(["-map", f"{i + 1}:a:0"])
 
     # Shortest to avoid audio longer than video
-    cmd.extend(["-shortest", output])
+    cmd.extend(["-shortest", str(output)])
 
     ffmpeg_run(cmd)
 
@@ -551,7 +558,8 @@ def ffmpeg_run(cmd: list):
     try:
         #  "ffmpeg", "-y",
         command = ["ffmpeg", "-y", "-loglevel", "error"] + cmd
-        print("CMD.sync: ", " ".join(command), "\n")
+        printable = [str(c) for c in command]
+        print("CMD.sync: ", " ".join(printable), "\n")
         subprocess.run(command, check=True, capture_output=True)
         return True
     except subprocess.CalledProcessError as e:
