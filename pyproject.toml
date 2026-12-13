@@ -9,7 +9,7 @@ dependencies = [
     "deep-translator>=1.11.4",
     "demucs>=4.0.1",
     "edge-srt-to-speech>=0.0.24",
-    "edge-tts>=6.1.17",
+    "edge-tts>=7.3.0",
     "gradio>=5.39.0",
     "gtts>=2.5.4",
     "modelscope>=1.34.0",
@@ -24,6 +24,10 @@ dependencies = [
     "torchcodec>=0.10.0",
     "tqdm>=4.67.0",
 ]
+
+[tool.uv]
+# edge-srt-to-speech pins edge-tts==6.1.17, which Microsoft now refuses (HTTP 403); edge-tts 7.3.0+ works with it.
+override-dependencies = ["edge-tts>=7.3.0"]
 
 [tool.uv.workspace]
 members = [

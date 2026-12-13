@@ -7,7 +7,7 @@ beautifulsoup4==4.13.4
 certifi==2025.7.14
 charset-normalizer==3.4.2
 deep-translator==1.11.4
-edge-tts==7.0.2
+edge-tts==7.4.2
 frozenlist==1.7.0
 idna==3.10
 multidict==6.6.3
